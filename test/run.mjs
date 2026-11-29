@@ -1,13 +1,13 @@
 // Local smoke test with an in-memory SQLite standing in for D1. Run: node test/run.mjs
-import {DatabaseSync} from 'node:sqlite';import {readFileSync} from 'node:fs';import worker from '../src/index.js';import {toRows,syncCot} from '../src/cftc.js';
-const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('../migrations/0001_init.sql',import.meta.url),'utf8'));
+import {DatabaseSync} from 'node:sqlite';import {readFileSync,readdirSync} from 'node:fs';import worker from '../src/index.js';import {toRows,syncCot} from '../src/cftc.js';
+const db=new DatabaseSync(':memory:');for(const f of readdirSync(new URL('../migrations/',import.meta.url)).sort())db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
 const stmt=(sql,a=[])=>({bind:(...x)=>stmt(sql,x),all:async()=>({results:db.prepare(sql).all(...a)}),first:async()=>db.prepare(sql).get(...a)??null,run:async()=>{db.prepare(sql).run(...a);return{success:true}}});
 const DB={prepare:s=>stmt(s),batch:async xs=>{for(const x of xs)await x.run()}};
 const env={DB,WRITE_KEY:'secret',ASSETS:{fetch:()=>new Response('asset')}};
 const call=(m,p,b,k='secret')=>worker.fetch(new Request('https://x.test'+p,{method:m,headers:{'content-type':'application/json',...(k?{'x-rd-key':k}:{})},body:b?JSON.stringify(b):undefined}),env,{});
 let fails=0;const eq=(n,a,b)=>{const ok=JSON.stringify(a)===JSON.stringify(b);console.log(ok?'ok  ':'FAIL',n,ok?'':JSON.stringify(a)+' != '+JSON.stringify(b));if(!ok)fails++};
 globalThis.fetch=async()=>{throw new Error('offline in tests')};
-const st=await(await call('GET','/api/status',0,null)).json();eq('status has 5 checks',st.checks.length,5);eq('status database ok',st.checks[0].ok,true);eq('status flow reports failure plainly',st.checks[1].ok,false);eq('status cot empty explained',/Sync positioning/.test(st.checks[3].detail),true);
+const st=await(await call('GET','/api/status',0,null)).json();eq('status has 8 checks',st.checks.length,8);eq('status database ok',st.checks[0].ok,true);eq('status flow reports failure plainly',st.checks[1].ok,false);eq('status cot empty explained',/Sync positioning/.test(st.checks[3].detail),true);
 eq('health',(await call('GET','/api/health',0,null)).status,200);
 eq('assets pass through',await(await call('GET','/',0,null)).text(),'asset');
 eq('checkins locked without key',(await call('GET','/api/checkins',0,null)).status,401);
@@ -47,4 +47,42 @@ const cd=await(await call('GET','/api/chain?name=solana',0,null)).json();eq('cha
 eq('chain unknown 404',(await call('GET','/api/chain?name=nope',0,null)).status,404);
 const pd=await(await call('GET','/api/protocol?slug=raydium',0,null)).json();eq('protocol detail',[pd.name,pd.category,pd.sym,pd.chains],['Raydium','Dexs','',['Solana']]);eq('protocol unknown 404',(await call('GET','/api/protocol?slug=zzz',0,null)).status,404);
 const st2=await(await call('GET','/api/status',0,null)).json();eq('status search index row works',st2.checks[4].ok,true);eq('status search index detail',st2.checks[4].detail,'3 protocols, 2 chains');
+
+// ---- chat, tools and prices (Anthropic and price feeds are mocked) ----
+const sse=(events,cut=37)=>{const t=events.map(e=>`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''),en=new TextEncoder().encode(t);return new Response(new ReadableStream({start(c){for(let i=0;i<en.length;i+=cut)c.enqueue(en.slice(i,i+cut));c.close()}}),{status:200,headers:{'content-type':'text/event-stream'}})};
+const txt=(i,s)=>[{type:'content_block_start',index:i,content_block:{type:'text',text:''}},{type:'content_block_delta',index:i,delta:{type:'text_delta',text:s}},{type:'content_block_stop',index:i}];
+const tool=(i,id,name,input)=>{const j=JSON.stringify(input);return[{type:'content_block_start',index:i,content_block:{type:'tool_use',id,name}},{type:'content_block_delta',index:i,delta:{type:'input_json_delta',partial_json:j.slice(0,5)}},{type:'content_block_delta',index:i,delta:{type:'input_json_delta',partial_json:j.slice(5)}},{type:'content_block_stop',index:i}]};
+let seen=[];const prices=(n,f)=>[...Array(n)].map((_,i)=>f(i));
+globalThis.fetch=async(u,o)=>{u=String(u);const ok=b=>new Response(JSON.stringify(b),{status:200});
+if(u.includes('api.anthropic.com')||u.includes('mock-llm')){const b=JSON.parse(o.body);seen.push(b);const last=b.messages.at(-1),res=Array.isArray(last.content)?last.content:[];
+if(res.some(x=>x.tool_use_id==='t2'))return sse([{type:'message_start'},...txt(0,'BTC is up ▲ 5.0% over the month. '),...txt(1,'Sources: DefiLlama.'),{type:'message_delta',delta:{stop_reason:'end_turn'}}]);
+if(res.some(x=>x.tool_use_id==='t1'))return sse([{type:'message_start'},...tool(0,'t2','show_chart',{asset:'BTC',days:30}),...tool(1,'t3','suggest_followups',{labels:['Compare ETH','Show SOL']}),{type:'message_delta',delta:{stop_reason:'tool_use'}}]);
+return sse([{type:'message_start'},...txt(0,'Checking. '),...tool(1,'t1','get_prices',{assets:['BTC']}),{type:'message_delta',delta:{stop_reason:'tool_use'}}])}
+if(u.includes('coins.llama.fi/chart'))return ok({coins:{'coingecko:bitcoin':{prices:prices(30,i=>({timestamp:Math.floor(Date.now()/1000)-(29-i)*86400,price:90000+i*200}))}}});
+if(u.includes('frankfurter')){const fx=u.includes('from=EUR')||u.includes('base=EUR');const rates={};for(let i=0;i<12;i++){const d=new Date(Date.now()-(11-i)*864e5).toISOString().slice(0,10);rates[d]=fx?{USD:1.08+i*.001}:{EUR:.92,JPY:150,GBP:.79,CAD:1.36,SEK:10.5,CHF:.88}}return ok({rates})}
+throw new Error('unmocked '+u)};
+const pend=[];const callc=(m,p,b,e=env2)=>worker.fetch(new Request('https://x.test'+p,{method:m,headers:{'content-type':'application/json','x-rd-key':'secret'},body:b?JSON.stringify(b):undefined}),e,{waitUntil:x=>pend.push(x)});
+const env2={...env,ANTHROPIC_API_KEY:'sk-test'};
+eq('chat refuses without AI key',(await callc('POST','/api/chat',{text:'hi'},env)).status,503);
+eq('chat rejects empty',(await callc('POST','/api/chat',{text:'  '})).status,400);
+const r=await callc('POST','/api/chat',{text:'Show me BTC for the last month',mode:'fx'});
+const raw=await r.text();await Promise.all(pend);const evs=[...raw.matchAll(/event: (\w+)\ndata: (.*)\n\n/g)].map(m=>({e:m[1],d:JSON.parse(m[2])}));
+eq('chat streams in order',evs.map(x=>x.e).filter((x,i,a)=>a.indexOf(x)===i),['chat','text','status','panel','chips','done']);
+eq('chat text assembled',evs.filter(x=>x.e==='text').map(x=>x.d.t).join(''),'Checking. \n\nBTC is up ▲ 5.0% over the month. Sources: DefiLlama.');
+const pn=evs.find(x=>x.e==='panel').d;eq('chart panel has real points',[pn.type,pn.points.length>=20,pn.summary.change_7d_pct>0],['chart',true,true]);
+eq('chips emitted',evs.find(x=>x.e==='chips').d.labels,['Compare ETH','Show SOL']);
+eq('model got tool results back',seen.length,3);eq('model told about tools',seen[0].tools.length,9);
+const cl=await(await callc('GET','/api/chats')).json();eq('chat saved',cl.items.length,1);
+const full=await(await callc('GET','/api/chats/'+cl.items[0].id)).json();eq('history has both turns',full.messages.map(m=>m.role),['user','assistant']);eq('history keeps panel',full.messages[1].panels[0].type,'chart');eq('history keeps chips',full.messages[1].chips.length,2);
+seen=[];const r2=await callc('POST','/api/chat',{text:'And ETH?',chat_id:cl.items[0].id});await r2.text();await Promise.all(pend);eq('follow-up sends earlier turns',seen[0].messages.length,3);
+eq('missing chat 404',(await callc('POST','/api/chat',{text:'x',chat_id:999})).status,404);
+const sr=await(await callc('GET','/api/series?asset=EURUSD&days=30')).json();eq('series route',[sr.type,sr.points.length>5,sr.title],['chart',true,'EUR/USD']);eq('series unknown asset',(await callc('GET','/api/series?asset=GBPUSD')).status,400);eq('series needs key',(await call('GET','/api/series?asset=BTC',0,null)).status,401);
+eq('chats need the key',(await call('GET','/api/chats',0,null)).status,401);
+eq('chat delete',(await callc('DELETE','/api/chats/'+cl.items[0].id)).status,200);eq('chat gone',(await(await callc('GET','/api/chats')).json()).items.length,0);
+const{makeTools}=await import('../src/llm/tools.js');const tools=makeTools(env2,()=>{});
+const pos=await tools('get_positioning',{market:'DXY'});eq('positioning tool reads synced CFTC',pos.latest_net,6245);
+eq('positioning tool says when EXY is empty',/not typed in any/.test((await tools('get_positioning',{market:'EXY'})).message),true);
+const pr=await tools('get_prices',{assets:['EURUSD','DXY','BTC']});eq('prices tool all three',Object.keys(pr).sort(),['BTC','DXY','EURUSD']);eq('EURUSD value',pr.EURUSD.latest>1.08,true);eq('DXY calculated',pr.DXY.latest>90&&pr.DXY.latest<120,true);
+let bad='';try{await tools('show_table',{title:'x',columns:[],rows:[]})}catch(e){bad=e.message}eq('empty table rejected',/needs columns/.test(bad),true);
+let panel=null;const t3=makeTools(env2,(e,d)=>{if(e==='panel')panel=d});await t3('show_table',{title:'T',columns:['A','B'],rows:[['1','2','3']]});eq('table rows trimmed to columns',panel.rows[0],['1','2']);
 console.log(fails?`${fails} FAILED`:'all passed');process.exit(fails?1:0);

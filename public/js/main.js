@@ -1,19 +1,21 @@
-import {Sidebar} from './components/Sidebar.js';import {Topbar} from './components/Topbar.js';import {BottomNav} from './components/BottomNav.js';import {mountPalette} from './components/SearchPalette.js';import {mountDialog} from './components/CheckinDialog.js';import {mountThesisDialog} from './components/ThesisDialog.js';import {mountKeyDialog} from './components/KeyDialog.js';import {Skeleton} from './components/ui.js';
-import {Home} from './views/Home.js';import {Dollar} from './views/Dollar.js';import {Bets} from './views/Bets.js';import {Flow} from './views/Flow.js';import {Networks} from './views/Networks.js';import {Yields} from './views/Yields.js';import {Thesis} from './views/Thesis.js';import {Checkins} from './views/Checkins.js';import {Compare} from './views/Compare.js';import {Status} from './views/Status.js';import {Chain} from './views/Chain.js';import {Protocol} from './views/Protocol.js';import {Terminal,Vault} from './views/Later.js';
-import {SPRITE} from './core/dom.js';import {state,set,subscribe} from './core/store.js';import {onRoute} from './core/router.js';import {init,load} from './core/themes.js';import {stagger,countUp,progress,reduced,wait} from './core/motion.js';
-const V={'/home':Home,'/dollar':Dollar,'/bets':Bets,'/flow':Flow,'/networks':Networks,'/yields':Yields,'/thesis':Thesis,'/checkins':Checkins,'/compare':Compare,'/status':Status,'/chain':Chain,'/protocol':Protocol,'/terminal':Terminal,'/vault':Vault};
-const $=id=>document.getElementById(id);let route,view,data,ready=false,tok=0,key='';
-function chrome(){const k=document.activeElement?.dataset?.fk;$('sbh').replaceChildren(Sidebar(route));$('tbh').replaceChildren(Topbar(view));$('bnh').replaceChildren(BottomNav(route));$('shell').classList.toggle('open',state.drawer);if(k)document.querySelector(`[data-fk="${k}"]`)?.focus()}
-function paint(anim){const k=document.activeElement?.dataset?.fk,sy=scrollY,el=$('view');let node;try{node=view.render(data,route)}catch(e){console.error(e);node=document.createElement('div');node.className='panel empty';node.textContent='Something went wrong showing this page.'}
-el.replaceChildren(...node.children);el.classList.toggle('enter',anim);if(anim){stagger(el);scrollTo(0,0)}else scrollTo(0,sy);countUp(el);if(!anim&&k)document.querySelector(`[data-fk="${k}"]`)?.focus()}
-async function navigate(r,soft=false){route=r;view=V[r.path]||Home;const my=++tok;if(!soft){ready=false;if(state.drawer)set({drawer:false});progress.start();document.title=view.title+' · Research desk';chrome();$('view').classList.remove('enter');$('view').replaceChildren(...Skeleton().children)}
-let d;try{[d]=await Promise.all([view.load(r),soft?0:wait(view.delay??450)])}catch(e){console.error(e);if(my===tok){$('view').replaceChildren();const n=document.createElement('div');n.className='panel empty';n.textContent='Could not load this page. Try again.';$('view').append(n);progress.done()}return}
-if(my!==tok)return;data=d;ready=true;chrome();paint(!soft);if(!soft)progress.done()}
+import {SPRITE} from './core/dom.js';import {state,set,subscribe} from './core/store.js';import {onRoute,parse} from './core/router.js';import {init,load} from './core/themes.js';import * as repo from './core/repo.js';
+import {chat,onChange,ask,newChat,openChat,stop,retry,refreshChats} from './chat.js';
+import {renderSidebar} from './components/Sidebar.js';import {renderHeader} from './components/Header.js';import {renderMessages} from './components/Messages.js';import {mountComposer,updateComposer,setComposer} from './components/Composer.js';import {renderPanel} from './components/Panel.js';import {initMenus,renderMenu} from './components/Menus.js';import {mountPalette} from './components/SearchPalette.js';import {mountCheckin,mountThesis,mountKey,mountExy,mountStatus} from './components/Dialogs.js';import {toast} from './components/Toast.js';
+const $=id=>document.getElementById(id);
+const lastPanel=()=>{for(let i=chat.msgs.length-1;i>=0;i--){const p=chat.msgs[i].panels;if(p&&p.length)return p.at(-1)}return null};
+const H={ask,retry,openPanel:p=>set({panel:p}),open:id=>{location.hash='#/c/'+id},newChat,del:async id=>{try{await repo.delChat(id);if(chat.id===id)newChat();await refreshChats()}catch(e){toast(e.message)}},rerender:()=>renderChrome(),compose:setComposer};
+let shownPanel,key='',snap='';
+function renderChrome(){renderSidebar($('sbh'),chat,H);renderHeader($('hdh'),chat,lastPanel);updateComposer(state.live,state.mode);$('shell').classList.toggle('open',state.drawer);if(state.panel!==shownPanel){shownPanel=state.panel;renderPanel($('rph'),state.panel)}renderMenu()}
+function renderChat(){const el=$('chatlog'),near=el.scrollHeight-el.scrollTop-el.clientHeight<160,last=chat.msgs.at(-1);renderMessages(el,chat,state.mode,H);if(near||(chat.busy&&last&&!last.text))el.scrollTop=el.scrollHeight}
 async function sync(){const k=state.theme+JSON.stringify(state.custom);if(k===key)return;key=k;try{await load(state.theme,state.custom)}catch{set({theme:'harbor'})}}
-(async()=>{await init();document.body.insertAdjacentHTML('afterbegin',SPRITE);await sync();mountPalette();mountDialog();mountThesisDialog();mountKeyDialog();
-const sp=$('splash');if(sessionStorage.getItem('rd:s')||reduced())sp.remove();else{sessionStorage.setItem('rd:s','1');setTimeout(()=>sp.classList.add('out'),1100);setTimeout(()=>sp.remove(),1700)}
-subscribe(async()=>{await sync();if(ready){chrome();paint(false)}});
-addEventListener('rd:refresh',()=>route&&navigate(route,true));addEventListener('rd:reload',()=>route&&navigate(route));
+async function loadAll(){set({chats:await repo.chats()});set({thesis:await repo.thesis(state.live)})}
+(async()=>{await init();document.body.insertAdjacentHTML('afterbegin',SPRITE);await sync();set({live:await repo.ping()});
+mountComposer($('cwh'),{ask,stop,busy:()=>chat.busy});initMenus(H);mountPalette(H);mountCheckin();mountThesis();mountKey();mountExy();mountStatus();
+const sp=$('splash'),calm=matchMedia('(prefers-reduced-motion: reduce)').matches;if(sessionStorage.getItem('rd:s')||calm)sp.remove();else{sessionStorage.setItem('rd:s','1');setTimeout(()=>sp.classList.add('out'),1000);setTimeout(()=>sp.remove(),1600)}
+subscribe(async()=>{await sync();renderChrome();renderChat()});
+onChange(()=>{const s=[chat.busy,chat.id,chat.msgs.length,chat.err].join('|');if(s!==snap){snap=s;renderChrome()}renderChat()});
+addEventListener('rd:refresh',()=>state.live&&loadAll());addEventListener('rd:reload',async()=>{await loadAll();const r=parse();if(r.id){chat.id=null;openChat(r.id)}else newChat()});
 $('scrim').addEventListener('click',()=>set({drawer:false}));addEventListener('keydown',e=>{if(e.key==='Escape'&&state.drawer)set({drawer:false})});
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(state.theme==='auto'){key='';sync()}});matchMedia('(max-width:720px)').addEventListener('change',()=>ready&&paint(false));
-onRoute(r=>navigate(r))})();
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(state.theme==='auto'){key='';sync()}});
+if(state.live&&!repo.hasKey())set({keyDlg:true});else await loadAll();
+onRoute(r=>r.id?openChat(r.id):newChat());renderChrome();renderChat()})();

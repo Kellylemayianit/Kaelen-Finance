@@ -1,0 +1,14 @@
+import {h,icon} from '../core/dom.js';import {state,set} from '../core/store.js';import {list,parse} from '../core/themes.js';import {clearKey} from '../core/repo.js';import {toast} from './Toast.js';
+let H={};
+export function initMenus(handlers){H=handlers;addEventListener('pointerdown',e=>{if(state.menu&&!e.target.closest('#pop')&&!e.target.closest('[data-menu]'))set({menu:null})});addEventListener('keydown',e=>{if(e.key==='Escape'&&state.menu)set({menu:null})})}
+export function openMenu(kind){set({menu:state.menu===kind?null:kind})}
+const sw=t=>h('span',{class:'sw','aria-hidden':'true'},...(t.sw||[]).map(c=>h('i',{style:`background:${c}`})));
+const it=(i,t,fn,extra,dis)=>h('button',{class:'it',role:'menuitem',disabled:dis,onclick:()=>{set({menu:null});fn&&fn()}},icon(i),h('span',{},t),extra?h('span',{class:'mu'},extra):null);
+function acct(){const c=state.custom,items=[...list(),{id:'auto',name:'Match device'},...(c?[{id:'custom',name:c.name,sw:[c.tokens.bg,c.tokens.ink,c.tokens.ac]}]:[])];
+const file=h('input',{type:'file',accept:'.json,application/json',hidden:true,onchange:async e=>{const f=e.target.files[0];if(!f)return;try{set({custom:parse(await f.text()),theme:'custom',themeError:'',menu:null})}catch(x){set({themeError:x.message})}}});
+return h('div',{class:'pop',role:'menu'},h('div',{class:'hd'},h('div',{class:'av'},'K'),h('div',{},h('b',{},'Kelly'),h('div',{class:'mu'},'Personal workspace'))),h('hr'),h('div',{class:'lbl'},'Theme'),
+...items.map(t=>h('button',{class:'it',role:'menuitemradio','aria-checked':state.theme===t.id,onclick:()=>set({theme:t.id,themeError:'',menu:null})},sw(t),t.name)),h('button',{class:'it',role:'menuitem',onclick:()=>file.click()},icon('file'),'Load theme file…'),file,state.themeError?h('div',{class:'erra',role:'alert'},state.themeError):null,
+h('hr'),it('pulse','Data status',()=>set({statusDlg:true}),state.live?'':'Demo'),it('lock','Lock this browser',()=>{clearKey();toast('Key removed from this browser');dispatchEvent(new Event('rd:reload'))}),h('div',{class:'mu',style:'padding:6px 12px'},'Research desk · chat build'))}
+function tools(){return h('div',{class:'pop',role:'menu'},it('cols','Compare assets',()=>H.compose('Compare ')),it('edit','Add a check-in',()=>set({dlg:true})),it('target','Write a thesis',()=>set({thDlg:true})),it('users','Type in EXY positions',()=>set({exyDlg:true})),h('hr'),it('file','Attach a file',null,'Soon',true),it('lock','Models and signals',null,'Later',true))}
+export function renderMenu(){const host=document.getElementById('pop');host.replaceChildren();const anchor=state.menu&&document.querySelector(`[data-menu="${state.menu}"]`);if(!anchor)return;const m=state.menu==='acct'?acct():tools();host.append(m);
+const r=anchor.getBoundingClientRect();m.style.left=Math.max(8,Math.min(r.left,innerWidth-m.offsetWidth-8))+'px';m.style.bottom=(innerHeight-r.top+8)+'px'}

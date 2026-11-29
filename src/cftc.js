@@ -1,6 +1,6 @@
 // CFTC Traders in Financial Futures, futures only. Field names verified against the live dataset gpe5-46if.
 const URL_='https://publicreporting.cftc.gov/resource/gpe5-46if.json';
-export const MARKETS={'098662':'DXY','099741':'EUR','096742':'GBP','097741':'JPY'};
+export const MARKETS={'098662':'DXY','099741':'EUR'};
 const num=v=>Number(v)||0;
 export function toRows(rows){return rows.filter(x=>MARKETS[x.cftc_contract_market_code]&&x.report_date_as_yyyy_mm_dd).map(x=>({market:MARKETS[x.cftc_contract_market_code],date:String(x.report_date_as_yyyy_mm_dd).slice(0,10),ll:num(x.lev_money_positions_long),ls:num(x.lev_money_positions_short),al:num(x.asset_mgr_positions_long),as:num(x.asset_mgr_positions_short),oi:num(x.open_interest_all)}))}
 export async function syncCot(env,weeks=26,f=fetch){
