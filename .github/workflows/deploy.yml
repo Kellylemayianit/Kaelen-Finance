@@ -53,6 +53,18 @@ jobs:
           WRITE_KEY: ${{ secrets.WRITE_KEY }}
         run: printf '%s' "$WRITE_KEY" | npx --yes wrangler@4 secret put WRITE_KEY
 
+      - name: Set the NVIDIA_API_KEY secret
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: |
+          if [ -z "$NVIDIA_API_KEY" ]; then
+            echo "::error::The GitHub secret NVIDIA_API_KEY is missing or empty (Settings, Secrets and variables, Actions)."
+            exit 1
+          fi
+          printf '%s' "$NVIDIA_API_KEY" | npx --yes wrangler@4 secret put NVIDIA_API_KEY
+
       - name: Smoke test
         if: steps.deploy.outputs.deployment-url != ''
         run: |
