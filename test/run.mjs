@@ -48,68 +48,52 @@ eq('chain unknown 404',(await call('GET','/api/chain?name=nope',0,null)).status,
 const pd=await(await call('GET','/api/protocol?slug=raydium',0,null)).json();eq('protocol detail',[pd.name,pd.category,pd.sym,pd.chains],['Raydium','Dexs','',['Solana']]);eq('protocol unknown 404',(await call('GET','/api/protocol?slug=zzz',0,null)).status,404);
 const st2=await(await call('GET','/api/status',0,null)).json();eq('status search index row works',st2.checks[4].ok,true);eq('status search index detail',st2.checks[4].detail,'3 protocols, 2 chains');
 
-// ---- chat, tools and prices (Anthropic and price feeds are mocked) ----
-const sse=(events,cut=37)=>{const t=events.map(e=>`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''),en=new TextEncoder().encode(t);return new Response(new ReadableStream({start(c){for(let i=0;i<en.length;i+=cut)c.enqueue(en.slice(i,i+cut));c.close()}}),{status:200,headers:{'content-type':'text/event-stream'}})};
-const txt=(i,s)=>[{type:'content_block_start',index:i,content_block:{type:'text',text:''}},{type:'content_block_delta',index:i,delta:{type:'text_delta',text:s}},{type:'content_block_stop',index:i}];
-const tool=(i,id,name,input)=>{const j=JSON.stringify(input);return[{type:'content_block_start',index:i,content_block:{type:'tool_use',id,name}},{type:'content_block_delta',index:i,delta:{type:'input_json_delta',partial_json:j.slice(0,5)}},{type:'content_block_delta',index:i,delta:{type:'input_json_delta',partial_json:j.slice(5)}},{type:'content_block_stop',index:i}]};
+// ---- chat, tools, prices and the NVIDIA provider (every network call is mocked) ----
+const oa=(chunks,cut=41)=>{const t=chunks.map(c=>`data: ${typeof c==='string'?c:JSON.stringify(c)}\n\n`).join(''),en=new TextEncoder().encode(t);return new Response(new ReadableStream({start(c){for(let i=0;i<en.length;i+=cut)c.enqueue(en.slice(i,i+cut));c.close()}}),{status:200,headers:{'content-type':'text/event-stream'}})};
+const dl=(d,fin)=>({choices:[{index:0,delta:d,finish_reason:fin||null}]});
 let seen=[];const prices=(n,f)=>[...Array(n)].map((_,i)=>f(i));
 globalThis.fetch=async(u,o)=>{u=String(u);const ok=b=>new Response(JSON.stringify(b),{status:200});
-if(u.includes('api.anthropic.com')||u.includes('mock-llm')){const b=JSON.parse(o.body);seen.push(b);const last=b.messages.at(-1),res=Array.isArray(last.content)?last.content:[];
-if(res.some(x=>x.tool_use_id==='t2'))return sse([{type:'message_start'},...txt(0,'BTC is up ▲ 5.0% over the month. '),...txt(1,'Sources: DefiLlama.'),{type:'message_delta',delta:{stop_reason:'end_turn'}}]);
-if(res.some(x=>x.tool_use_id==='t1'))return sse([{type:'message_start'},...tool(0,'t2','show_chart',{asset:'BTC',days:30}),...tool(1,'t3','suggest_followups',{labels:['Compare ETH','Show SOL']}),{type:'message_delta',delta:{stop_reason:'tool_use'}}]);
-return sse([{type:'message_start'},...txt(0,'Checking. '),...tool(1,'t1','get_prices',{assets:['BTC']}),{type:'message_delta',delta:{stop_reason:'tool_use'}}])}
+if(u.includes('integrate.api.nvidia.com')){
+if(u.endsWith('/models'))return ok({data:[{id:'nvidia/nemotron-3-super-120b-a12b'},{id:'meta/llama-3.3-70b-instruct'}]});
+if((o.headers.authorization||'').includes('bad'))return new Response('{"detail":"Unauthorized"}',{status:401});
+const b=JSON.parse(o.body);seen.push(b);const n=b.messages.filter(m=>m.role==='tool').length;
+if(n===0)return oa([dl({content:'<thi'}),dl({content:'nk>secret plan</think>Check'}),dl({content:'ing. '}),dl({tool_calls:[{index:0,id:'c1',function:{name:'get_prices',arguments:'{"assets":'}}]}),dl({tool_calls:[{index:0,function:{arguments:'["BTC"]}'}}]},'tool_calls'),'[DONE]']);
+if(n===1)return oa([dl({tool_calls:[{index:0,id:'c2',function:{name:'show_chart',arguments:'{"asset":"BTC",'}}]}),dl({tool_calls:[{index:0,function:{arguments:'"days":30}'}},{index:1,function:{name:'suggest_followups',arguments:'{"labels":["Compare ETH","Show SOL"]}'}}]},'tool_calls'),'[DONE]']);
+return oa([dl({content:'BTC is up ▲ 5.0% over the month. '}),dl({content:'Sources: DefiLlama.'}),dl({},'stop'),'[DONE]'])}
 if(u.includes('coins.llama.fi/chart'))return ok({coins:{'coingecko:bitcoin':{prices:prices(30,i=>({timestamp:Math.floor(Date.now()/1000)-(29-i)*86400,price:90000+i*200}))}}});
 if(u.includes('frankfurter')){const fx=u.includes('from=EUR')||u.includes('base=EUR');const rates={};for(let i=0;i<12;i++){const d=new Date(Date.now()-(11-i)*864e5).toISOString().slice(0,10);rates[d]=fx?{USD:1.08+i*.001}:{EUR:.92,JPY:150,GBP:.79,CAD:1.36,SEK:10.5,CHF:.88}}return ok({rates})}
 throw new Error('unmocked '+u)};
 const pend=[];const callc=(m,p,b,e=env2)=>worker.fetch(new Request('https://x.test'+p,{method:m,headers:{'content-type':'application/json','x-rd-key':'secret'},body:b?JSON.stringify(b):undefined}),e,{waitUntil:x=>pend.push(x)});
-const env2={...env,ANTHROPIC_API_KEY:'sk-test'};
-eq('chat refuses without AI key',(await callc('POST','/api/chat',{text:'hi'},env)).status,503);
+const env2={...env,NVIDIA_API_KEY:'nvapi-test'};
+const bad=await callc('POST','/api/chat',{text:'hi'},env);eq('chat without the key explains how to add it',[bad.status,/NVIDIA_API_KEY/.test((await bad.json()).error)],[503,true]);
 eq('chat rejects empty',(await callc('POST','/api/chat',{text:'  '})).status,400);
 const r=await callc('POST','/api/chat',{text:'Show me BTC for the last month',mode:'fx'});
 const raw=await r.text();await Promise.all(pend);const evs=[...raw.matchAll(/event: (\w+)\ndata: (.*)\n\n/g)].map(m=>({e:m[1],d:JSON.parse(m[2])}));
 eq('chat streams in order',evs.map(x=>x.e).filter((x,i,a)=>a.indexOf(x)===i),['chat','text','status','panel','chips','done']);
-eq('chat text assembled',evs.filter(x=>x.e==='text').map(x=>x.d.t).join(''),'Checking. \n\nBTC is up ▲ 5.0% over the month. Sources: DefiLlama.');
+eq('chat text assembled and thinking hidden',evs.filter(x=>x.e==='text').map(x=>x.d.t).join(''),'Checking. \n\nBTC is up ▲ 5.0% over the month. Sources: DefiLlama.');
 const pn=evs.find(x=>x.e==='panel').d;eq('chart panel has real points',[pn.type,pn.points.length>=20,pn.summary.change_7d_pct>0],['chart',true,true]);
 eq('chips emitted',evs.find(x=>x.e==='chips').d.labels,['Compare ETH','Show SOL']);
-eq('model got tool results back',seen.length,3);eq('model told about tools',seen[0].tools.length,9);
+eq('request shape',[seen[0].messages[0].role,seen[0].tools[0].type,seen[0].model,seen[0].stream,seen[0].tools.length],['system','function','nvidia/nemotron-3-super-120b-a12b',true,9]);
+eq('three rounds with tool results',seen.length,3);eq('missing tool id is generated',seen[2].messages.filter(m=>m.role==='tool').map(m=>m.tool_call_id),['c1','c2','call_1_1']);
 const cl=await(await callc('GET','/api/chats')).json();eq('chat saved',cl.items.length,1);
 const full=await(await callc('GET','/api/chats/'+cl.items[0].id)).json();eq('history has both turns',full.messages.map(m=>m.role),['user','assistant']);eq('history keeps panel',full.messages[1].panels[0].type,'chart');eq('history keeps chips',full.messages[1].chips.length,2);
-seen=[];const r2=await callc('POST','/api/chat',{text:'And ETH?',chat_id:cl.items[0].id});await r2.text();await Promise.all(pend);eq('follow-up sends earlier turns',seen[0].messages.length,3);
+seen=[];const r2=await callc('POST','/api/chat',{text:'And ETH?',chat_id:cl.items[0].id});await r2.text();await Promise.all(pend);eq('follow-up sends earlier turns',seen[0].messages.length,4);
 eq('missing chat 404',(await callc('POST','/api/chat',{text:'x',chat_id:999})).status,404);
 const sr=await(await callc('GET','/api/series?asset=EURUSD&days=30')).json();eq('series route',[sr.type,sr.points.length>5,sr.title],['chart',true,'EUR/USD']);eq('series unknown asset',(await callc('GET','/api/series?asset=GBPUSD')).status,400);eq('series needs key',(await call('GET','/api/series?asset=BTC',0,null)).status,401);
 eq('chats need the key',(await call('GET','/api/chats',0,null)).status,401);
 eq('chat delete',(await callc('DELETE','/api/chats/'+cl.items[0].id)).status,200);eq('chat gone',(await(await callc('GET','/api/chats')).json()).items.length,0);
+const rb=await callc('POST','/api/chat',{text:'hi'},{...env,NVIDIA_API_KEY:'bad'});const rawb=await rb.text();await Promise.all(pend);eq('bad NVIDIA key explained',/rejected the API key/.test(rawb),true);
+const{selectLlm,describeLlm}=await import('../src/llm/index.js');
+eq('no key means no model',selectLlm({}),null);eq('model can be overridden',selectLlm({NVIDIA_API_KEY:'a',NVIDIA_MODEL:'meta/llama-3.3-70b-instruct'}).model,'meta/llama-3.3-70b-instruct');
+eq('health shows model, never the key',JSON.stringify(describeLlm({NVIDIA_API_KEY:'secretkey'})),'{"ready":true,"provider":"nvidia","model":"nvidia/nemotron-3-super-120b-a12b"}');
+const hs=await(await call('GET','/api/health',0,null)).json();eq('health has ai field',typeof hs.ai.ready,'boolean');
+const sa=await(await callc('GET','/api/status',0,env2)).json();eq('status AI row ok',[sa.checks[7].ok,/2 models visible/.test(sa.checks[7].detail)],[true,true]);
+const sb=await(await callc('GET','/api/status',0,{...env2,NVIDIA_MODEL:'bogus/model'})).json();eq('status explains a missing model',[sb.checks[7].ok,/not in your catalog/.test(sb.checks[7].detail)],[false,true]);
+const sn=await(await callc('GET','/api/status',0,env)).json();eq('status explains a missing key',[sn.checks[7].ok,/GitHub secret named exactly NVIDIA_API_KEY/.test(sn.checks[7].detail)],[false,true]);
 const{makeTools}=await import('../src/llm/tools.js');const tools=makeTools(env2,()=>{});
 const pos=await tools('get_positioning',{market:'DXY'});eq('positioning tool reads synced CFTC',pos.latest_net,6245);
 eq('positioning tool says when EXY is empty',/not typed in any/.test((await tools('get_positioning',{market:'EXY'})).message),true);
 const pr=await tools('get_prices',{assets:['EURUSD','DXY','BTC']});eq('prices tool all three',Object.keys(pr).sort(),['BTC','DXY','EURUSD']);eq('EURUSD value',pr.EURUSD.latest>1.08,true);eq('DXY calculated',pr.DXY.latest>90&&pr.DXY.latest<120,true);
-let bad='';try{await tools('show_table',{title:'x',columns:[],rows:[]})}catch(e){bad=e.message}eq('empty table rejected',/needs columns/.test(bad),true);
+let bd='';try{await tools('show_table',{title:'x',columns:[],rows:[]})}catch(e){bd=e.message}eq('empty table rejected',/needs columns/.test(bd),true);
 let panel=null;const t3=makeTools(env2,(e,d)=>{if(e==='panel')panel=d});await t3('show_table',{title:'T',columns:['A','B'],rows:[['1','2','3']]});eq('table rows trimmed to columns',panel.rows[0],['1','2']);
-
-// ---- NVIDIA provider (OpenAI-compatible streaming) ----
-const prevFetch=globalThis.fetch;let nvSeen=[];
-const oa=(chunks,cut=41)=>{const t=chunks.map(c=>`data: ${typeof c==='string'?c:JSON.stringify(c)}\n\n`).join(''),en=new TextEncoder().encode(t);return new Response(new ReadableStream({start(c){for(let i=0;i<en.length;i+=cut)c.enqueue(en.slice(i,i+cut));c.close()}}),{status:200,headers:{'content-type':'text/event-stream'}})};
-const dl=(d,fin)=>({choices:[{index:0,delta:d,finish_reason:fin||null}]});
-globalThis.fetch=async(u,o)=>{u=String(u);if(!u.includes('integrate.api.nvidia.com'))return prevFetch(u,o);
-if(u.endsWith('/models'))return new Response(JSON.stringify({data:[{id:'nvidia/nemotron-3-super-120b-a12b'},{id:'meta/llama-3.3-70b-instruct'}]}),{status:200});
-if((o.headers.authorization||'').includes('bad'))return new Response('{"detail":"Unauthorized"}',{status:401});
-const b=JSON.parse(o.body);nvSeen.push(b);const n=b.messages.filter(m=>m.role==='tool').length;
-if(n===0)return oa([dl({content:'<thi'}),dl({content:'nk>secret plan</think>Check'}),dl({content:'ing. '}),dl({tool_calls:[{index:0,id:'c1',function:{name:'get_prices',arguments:'{"assets":'}}]}),dl({tool_calls:[{index:0,function:{arguments:'["BTC"]}'}}]},'tool_calls'),'[DONE]']);
-if(n===1)return oa([dl({tool_calls:[{index:0,id:'c2',function:{name:'show_chart',arguments:'{"asset":"BTC",'}}]}),dl({tool_calls:[{index:0,function:{arguments:'"days":30}'}},{index:1,function:{name:'suggest_followups',arguments:'{"labels":["Compare ETH"]}'}}]},'tool_calls'),'[DONE]']);
-return oa([dl({content:'BTC is up ▲ 5.0%.'}),dl({},'stop'),'[DONE]'])};
-const env3={...env,NVIDIA_API_KEY:'nvapi-test',LLM_PROVIDER:'nvidia'};
-const rn=await callc('POST','/api/chat',{text:'Show BTC'},env3);const rawn=await rn.text();await Promise.all(pend);
-const evn=[...rawn.matchAll(/event: (\w+)\ndata: (.*)\n\n/g)].map(m=>({e:m[1],d:JSON.parse(m[2])}));
-eq('nvidia chat streams in order',evn.map(x=>x.e).filter((x,i,a)=>a.indexOf(x)===i),['chat','text','status','panel','chips','done']);
-eq('nvidia text hides the think block',evn.filter(x=>x.e==='text').map(x=>x.d.t).join(''),'Checking. \n\nBTC is up ▲ 5.0%.');
-eq('nvidia chart panel opened',evn.find(x=>x.e==='panel').d.type,'chart');eq('nvidia chips',evn.find(x=>x.e==='chips').d.labels,['Compare ETH']);
-eq('nvidia request shape',[nvSeen[0].messages[0].role,nvSeen[0].tools[0].type,nvSeen[0].model,nvSeen[0].stream],['system','function','nvidia/nemotron-3-super-120b-a12b',true]);
-eq('nvidia used 3 rounds',nvSeen.length,3);eq('missing tool id is generated',nvSeen[2].messages.filter(m=>m.role==='tool').map(m=>m.tool_call_id),['c1','c2','call_1_1']);
-const rb=await callc('POST','/api/chat',{text:'hi'},{...env,NVIDIA_API_KEY:'bad',LLM_PROVIDER:'nvidia'});const rawb=await rb.text();await Promise.all(pend);eq('bad NVIDIA key explained',/rejected the API key/.test(rawb),true);
-const{selectLlm,describeLlm}=await import('../src/llm/index.js');
-eq('provider: nvidia first',selectLlm({NVIDIA_API_KEY:'a',ANTHROPIC_API_KEY:'b'}).name,'nvidia');eq('provider: forced anthropic',selectLlm({NVIDIA_API_KEY:'a',ANTHROPIC_API_KEY:'b',LLM_PROVIDER:'anthropic'}).name,'anthropic');
-eq('provider: none',selectLlm({}),null);eq('health shows model, never the key',JSON.stringify(describeLlm({NVIDIA_API_KEY:'secretkey'})),'{"ready":true,"provider":"nvidia","model":"nvidia/nemotron-3-super-120b-a12b"}');
-const hs=await(await call('GET','/api/health',0,null)).json();eq('health has ai field',typeof hs.ai.ready,'boolean');
-const sa=await(await callc('GET','/api/status',0,env3)).json();eq('status AI row ok',[sa.checks[7].ok,/2 models visible/.test(sa.checks[7].detail)],[true,true]);
-const sb=await(await callc('GET','/api/status',0,{...env3,NVIDIA_MODEL:'bogus/model'})).json();eq('status AI row explains missing model',[sb.checks[7].ok,/not in your catalog/.test(sb.checks[7].detail)],[false,true]);
 console.log(fails?`${fails} FAILED`:'all passed');process.exit(fails?1:0);

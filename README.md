@@ -5,10 +5,9 @@ An AI chat for your market research, on Cloudflare. A Worker serves the site and
 - `CLOUDFLARE_API_TOKEN`: "Edit Cloudflare Workers" template plus Account, D1, Edit
 - `CLOUDFLARE_ACCOUNT_ID`
 - `WRITE_KEY`: a long passphrase you invent. The site asks for it on first visit.
-- `NVIDIA_API_KEY`: the `nvapi-...` key from build.nvidia.com. This is the default chat model provider.
-- `ANTHROPIC_API_KEY` (optional): use Claude instead, or as a second option.
+- `NVIDIA_API_KEY`: the `nvapi-...` key from build.nvidia.com. The chat uses NVIDIA's hosted models only.
 
-Which model answers is set in `wrangler.jsonc`: `LLM_PROVIDER` (`nvidia` or `anthropic`), `NVIDIA_MODEL`, `ANTHROPIC_MODEL`. If the provider is left empty the Worker uses whichever key exists, NVIDIA first. The model name shows next to the send button, and Data status checks the key and that the model exists in your NVIDIA catalog.
+The model is `NVIDIA_MODEL` in `wrangler.jsonc`. Its name shows next to the send button, and Data status checks the key and that the model exists in your NVIDIA catalog.
 
 NVIDIA note: the free build.nvidia.com endpoints are for prototyping and testing, with a rate limit of roughly 40 requests a minute per key (each tool lookup in an answer counts as a request). Using them in production needs an NVIDIA AI Enterprise licence, so check their terms before relying on this for anything beyond your own research.
 
@@ -32,7 +31,7 @@ Answers are capped at 1,600 tokens and 6 tool rounds. Reasoning models that prin
 
 ## Layout
 - `public/` the site (vanilla JS modules, no build step)
-- `src/` the Worker: `routes/` API, `llm/` Claude streaming and tools, `data/` prices
+- `src/` the Worker: `routes/` API, `llm/` NVIDIA streaming and tools, `data/` prices
 - `migrations/` D1 schema. Add `000N_name.sql` for changes. Never edit an applied file
 - `test/run.mjs` backend tests: `node --experimental-sqlite test/run.mjs`
 
