@@ -5,11 +5,11 @@ const $=id=>document.getElementById(id);
 const lastPanel=()=>{for(let i=chat.msgs.length-1;i>=0;i--){const p=chat.msgs[i].panels;if(p&&p.length)return p.at(-1)}return null};
 const H={ask,retry,openPanel:p=>set({panel:p}),open:id=>{location.hash='#/c/'+id},newChat,del:async id=>{try{await repo.delChat(id);if(chat.id===id)newChat();await refreshChats()}catch(e){toast(e.message)}},rerender:()=>renderChrome(),compose:setComposer};
 let shownPanel,key='',snap='';
-function renderChrome(){renderSidebar($('sbh'),chat,H);renderHeader($('hdh'),chat,lastPanel);updateComposer(state.live,state.mode);$('shell').classList.toggle('open',state.drawer);if(state.panel!==shownPanel){shownPanel=state.panel;renderPanel($('rph'),state.panel)}renderMenu()}
+function renderChrome(){renderSidebar($('sbh'),chat,H);renderHeader($('hdh'),chat,lastPanel);updateComposer(state.live,state.mode,state.ai);$('shell').classList.toggle('open',state.drawer);if(state.panel!==shownPanel){shownPanel=state.panel;renderPanel($('rph'),state.panel)}renderMenu()}
 function renderChat(){const el=$('chatlog'),near=el.scrollHeight-el.scrollTop-el.clientHeight<160,last=chat.msgs.at(-1);renderMessages(el,chat,state.mode,H);if(near||(chat.busy&&last&&!last.text))el.scrollTop=el.scrollHeight}
 async function sync(){const k=state.theme+JSON.stringify(state.custom);if(k===key)return;key=k;try{await load(state.theme,state.custom)}catch{set({theme:'harbor'})}}
 async function loadAll(){set({chats:await repo.chats()});set({thesis:await repo.thesis(state.live)})}
-(async()=>{await init();document.body.insertAdjacentHTML('afterbegin',SPRITE);await sync();set({live:await repo.ping()});
+(async()=>{await init();document.body.insertAdjacentHTML('afterbegin',SPRITE);await sync();{const hl=await repo.ping();set({live:!!hl,ai:hl&&hl.ai||null})}
 mountComposer($('cwh'),{ask,stop,busy:()=>chat.busy});initMenus(H);mountPalette(H);mountCheckin();mountThesis();mountKey();mountExy();mountStatus();
 const sp=$('splash'),calm=matchMedia('(prefers-reduced-motion: reduce)').matches;if(sessionStorage.getItem('rd:s')||calm)sp.remove();else{sessionStorage.setItem('rd:s','1');setTimeout(()=>sp.classList.add('out'),1000);setTimeout(()=>sp.remove(),1600)}
 subscribe(async()=>{await sync();renderChrome();renderChat()});

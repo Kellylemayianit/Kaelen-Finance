@@ -9,7 +9,7 @@ const E=(m,f)=>Object.assign(new Error(m),f);
 async function call(path,o={}){let r;try{r=await fetch(path,{...o,signal:o.signal||AbortSignal.timeout(25000),headers:{'content-type':'application/json',...hdr(),...o.headers}})}catch(e){throw E('offline',{offline:true})}
 if(!(r.headers.get('content-type')||'').includes('json'))throw E('offline',{offline:true});
 const b=await r.json().catch(()=>({}));if(r.status===401){set({keyDlg:true});throw E('locked',{locked:true})}if(!r.ok)throw E(b.error||`Request failed (${r.status})`,{});return b}
-export async function ping(){try{await call('/api/health');return true}catch{return false}}
+export async function ping(){try{return await call('/api/health')}catch{return null}}
 export const chats=async()=>{try{return(await call('/api/chats')).items}catch{return[]}};
 export const getChat=async id=>{try{return await call('/api/chats/'+id)}catch{return null}};
 export const delChat=id=>call('/api/chats/'+id,{method:'DELETE'});

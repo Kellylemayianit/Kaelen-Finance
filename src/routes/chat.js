@@ -1,4 +1,4 @@
-import {json,err,body} from '../http.js';import {run} from '../llm/anthropic.js';import {DEFS,LABELS,makeTools} from '../llm/tools.js';
+import {json,err,body} from '../http.js';import {selectLlm} from '../llm/index.js';import {DEFS,LABELS,makeTools} from '../llm/tools.js';
 const SYSTEM=(mode)=>`You are the research assistant inside the user's personal market research desk. Today is ${new Date().toISOString().slice(0,10)}.
 The user is building a research record and a small fund later. They are strong with software, newer to trading vocabulary. Explain terms in plain words the first time.
 The desk is in ${mode==='crypto'?'CRYPTO':'FX'} mode. FX mode covers the US dollar, the euro, EUR/USD, and BTC, ETH and SOL as USD pairs, plus weekly CFTC positioning. Crypto mode covers on-chain data from DefiLlama: chains, protocols, stablecoins and yields. You may use any tool in either mode if the user asks.
@@ -18,7 +18,7 @@ const{results}=await env.DB.prepare('SELECT role,text,extras FROM chat_messages 
 return json({...c,messages:results.map(r=>{let x={};try{x=JSON.parse(r.extras||'{}')}catch{}return{role:r.role,text:r.text,panels:x.panels||[],chips:x.chips||[]}})})}
 export async function removeChat(req,env,m){await env.DB.prepare('DELETE FROM chat_messages WHERE chat_id=?').bind(+m[1]).run();await env.DB.prepare('DELETE FROM chats WHERE id=?').bind(+m[1]).run();return json({ok:true})}
 export async function chat(req,env,m,ctx){const b=await body(req);const text=String(b?.text||'').trim(),mode=b?.mode==='crypto'?'crypto':'fx';
-if(!text||text.length>4000)return err(400,'Write a message of 1 to 4000 characters.');if(!env.ANTHROPIC_API_KEY)return err(503,'ANTHROPIC_API_KEY is not set on the Worker yet. Add it as a GitHub secret and redeploy.');
+if(!text||text.length>4000)return err(400,'Write a message of 1 to 4000 characters.');const llm=selectLlm(env);if(!llm)return err(503,'No AI key is set on the Worker yet. Add NVIDIA_API_KEY (or ANTHROPIC_API_KEY) as a GitHub secret and redeploy.');
 let id=Number.isInteger(b.chat_id)?b.chat_id:null,history=[];
 if(id){const c=await env.DB.prepare('SELECT id FROM chats WHERE id=?').bind(id).first();if(!c)return err(404,'No such chat.');const{results}=await env.DB.prepare('SELECT role,text FROM (SELECT id,role,text FROM chat_messages WHERE chat_id=? ORDER BY id DESC LIMIT 16) ORDER BY id').bind(id).all();history=results}
 else{id=(await env.DB.prepare('INSERT INTO chats(title,mode) VALUES(?,?) RETURNING id').bind(text.slice(0,60),mode).first()).id}
@@ -26,7 +26,7 @@ await env.DB.prepare('INSERT INTO chat_messages(chat_id,role,text) VALUES(?,?,?)
 const{readable,writable}=new TransformStream(),w=writable.getWriter(),enc=new TextEncoder(),send=(e,d)=>w.write(enc.encode(`event: ${e}\ndata: ${JSON.stringify(d)}\n\n`));
 const panels=[];let chips=[],answer='';const emit=(e,d)=>{if(e==='panel')panels.push(d);if(e==='chips')chips=d.labels;send(e,d)};
 ctx.waitUntil((async()=>{try{await send('chat',{id,title:text.slice(0,60)});
-await run({url:env.ANTHROPIC_URL||undefined,key:env.ANTHROPIC_API_KEY,model:env.LLM_MODEL||'claude-sonnet-5-5',system:SYSTEM(mode),messages:toMsgs([...history,{role:'user',text}]),tools:DEFS,runTool:makeTools(env,emit),onText:t=>{answer+=t;send('text',{t})},onStatus:n=>send('status',{label:LABELS[n]||'Working'})});
+await llm.run({url:llm.url,key:llm.key,model:llm.model,system:SYSTEM(mode),messages:toMsgs([...history,{role:'user',text}]),tools:DEFS,runTool:makeTools(env,emit),onText:t=>{answer+=t;send('text',{t})},onStatus:n=>send('status',{label:LABELS[n]||'Working'})});
 await env.DB.prepare('INSERT INTO chat_messages(chat_id,role,text,extras) VALUES(?,?,?,?)').bind(id,'assistant',answer||'(no answer)',JSON.stringify({panels,chips})).run();
 await env.DB.prepare("UPDATE chats SET updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=?").bind(id).run();await send('done',{})}
 catch(e){console.error('chat failed',e);try{await send('error',{message:String(e.message||e).slice(0,240)})}catch{}}finally{try{await w.close()}catch{}}})());

@@ -85,4 +85,31 @@ eq('positioning tool says when EXY is empty',/not typed in any/.test((await tool
 const pr=await tools('get_prices',{assets:['EURUSD','DXY','BTC']});eq('prices tool all three',Object.keys(pr).sort(),['BTC','DXY','EURUSD']);eq('EURUSD value',pr.EURUSD.latest>1.08,true);eq('DXY calculated',pr.DXY.latest>90&&pr.DXY.latest<120,true);
 let bad='';try{await tools('show_table',{title:'x',columns:[],rows:[]})}catch(e){bad=e.message}eq('empty table rejected',/needs columns/.test(bad),true);
 let panel=null;const t3=makeTools(env2,(e,d)=>{if(e==='panel')panel=d});await t3('show_table',{title:'T',columns:['A','B'],rows:[['1','2','3']]});eq('table rows trimmed to columns',panel.rows[0],['1','2']);
+
+// ---- NVIDIA provider (OpenAI-compatible streaming) ----
+const prevFetch=globalThis.fetch;let nvSeen=[];
+const oa=(chunks,cut=41)=>{const t=chunks.map(c=>`data: ${typeof c==='string'?c:JSON.stringify(c)}\n\n`).join(''),en=new TextEncoder().encode(t);return new Response(new ReadableStream({start(c){for(let i=0;i<en.length;i+=cut)c.enqueue(en.slice(i,i+cut));c.close()}}),{status:200,headers:{'content-type':'text/event-stream'}})};
+const dl=(d,fin)=>({choices:[{index:0,delta:d,finish_reason:fin||null}]});
+globalThis.fetch=async(u,o)=>{u=String(u);if(!u.includes('integrate.api.nvidia.com'))return prevFetch(u,o);
+if(u.endsWith('/models'))return new Response(JSON.stringify({data:[{id:'nvidia/nemotron-3-super-120b-a12b'},{id:'meta/llama-3.3-70b-instruct'}]}),{status:200});
+if((o.headers.authorization||'').includes('bad'))return new Response('{"detail":"Unauthorized"}',{status:401});
+const b=JSON.parse(o.body);nvSeen.push(b);const n=b.messages.filter(m=>m.role==='tool').length;
+if(n===0)return oa([dl({content:'<thi'}),dl({content:'nk>secret plan</think>Check'}),dl({content:'ing. '}),dl({tool_calls:[{index:0,id:'c1',function:{name:'get_prices',arguments:'{"assets":'}}]}),dl({tool_calls:[{index:0,function:{arguments:'["BTC"]}'}}]},'tool_calls'),'[DONE]']);
+if(n===1)return oa([dl({tool_calls:[{index:0,id:'c2',function:{name:'show_chart',arguments:'{"asset":"BTC",'}}]}),dl({tool_calls:[{index:0,function:{arguments:'"days":30}'}},{index:1,function:{name:'suggest_followups',arguments:'{"labels":["Compare ETH"]}'}}]},'tool_calls'),'[DONE]']);
+return oa([dl({content:'BTC is up ▲ 5.0%.'}),dl({},'stop'),'[DONE]'])};
+const env3={...env,NVIDIA_API_KEY:'nvapi-test',LLM_PROVIDER:'nvidia'};
+const rn=await callc('POST','/api/chat',{text:'Show BTC'},env3);const rawn=await rn.text();await Promise.all(pend);
+const evn=[...rawn.matchAll(/event: (\w+)\ndata: (.*)\n\n/g)].map(m=>({e:m[1],d:JSON.parse(m[2])}));
+eq('nvidia chat streams in order',evn.map(x=>x.e).filter((x,i,a)=>a.indexOf(x)===i),['chat','text','status','panel','chips','done']);
+eq('nvidia text hides the think block',evn.filter(x=>x.e==='text').map(x=>x.d.t).join(''),'Checking. \n\nBTC is up ▲ 5.0%.');
+eq('nvidia chart panel opened',evn.find(x=>x.e==='panel').d.type,'chart');eq('nvidia chips',evn.find(x=>x.e==='chips').d.labels,['Compare ETH']);
+eq('nvidia request shape',[nvSeen[0].messages[0].role,nvSeen[0].tools[0].type,nvSeen[0].model,nvSeen[0].stream],['system','function','nvidia/nemotron-3-super-120b-a12b',true]);
+eq('nvidia used 3 rounds',nvSeen.length,3);eq('missing tool id is generated',nvSeen[2].messages.filter(m=>m.role==='tool').map(m=>m.tool_call_id),['c1','c2','call_1_1']);
+const rb=await callc('POST','/api/chat',{text:'hi'},{...env,NVIDIA_API_KEY:'bad',LLM_PROVIDER:'nvidia'});const rawb=await rb.text();await Promise.all(pend);eq('bad NVIDIA key explained',/rejected the API key/.test(rawb),true);
+const{selectLlm,describeLlm}=await import('../src/llm/index.js');
+eq('provider: nvidia first',selectLlm({NVIDIA_API_KEY:'a',ANTHROPIC_API_KEY:'b'}).name,'nvidia');eq('provider: forced anthropic',selectLlm({NVIDIA_API_KEY:'a',ANTHROPIC_API_KEY:'b',LLM_PROVIDER:'anthropic'}).name,'anthropic');
+eq('provider: none',selectLlm({}),null);eq('health shows model, never the key',JSON.stringify(describeLlm({NVIDIA_API_KEY:'secretkey'})),'{"ready":true,"provider":"nvidia","model":"nvidia/nemotron-3-super-120b-a12b"}');
+const hs=await(await call('GET','/api/health',0,null)).json();eq('health has ai field',typeof hs.ai.ready,'boolean');
+const sa=await(await callc('GET','/api/status',0,env3)).json();eq('status AI row ok',[sa.checks[7].ok,/2 models visible/.test(sa.checks[7].detail)],[true,true]);
+const sb=await(await callc('GET','/api/status',0,{...env3,NVIDIA_MODEL:'bogus/model'})).json();eq('status AI row explains missing model',[sb.checks[7].ok,/not in your catalog/.test(sb.checks[7].detail)],[false,true]);
 console.log(fails?`${fails} FAILED`:'all passed');process.exit(fails?1:0);

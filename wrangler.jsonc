@@ -4,7 +4,7 @@
   "main": "src/index.js",
   "compatibility_date": "2025-11-01",
   "observability": { "enabled": true },
-  "vars": { "LLM_MODEL": "claude-sonnet-5-5" },
+  "vars": { "LLM_PROVIDER": "nvidia", "NVIDIA_MODEL": "nvidia/nemotron-3-super-120b-a12b", "ANTHROPIC_MODEL": "claude-sonnet-5-5" },
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
