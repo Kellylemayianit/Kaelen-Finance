@@ -1,1 +1,44 @@
-1
+name: Clean up old files (run once, then delete this file)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Remove files left over from the old dashboard version
+        run: |
+          git rm -r --ignore-unmatch -q \
+            public/js/views \
+            public/css/components.css \
+            public/css/motion.css \
+            public/css/shell.css \
+            public/js/components/BottomNav.js \
+            public/js/components/Chart.js \
+            public/js/components/CheckinDialog.js \
+            public/js/components/KeyDialog.js \
+            public/js/components/ThemeSwitcher.js \
+            public/js/components/ThesisDialog.js \
+            public/js/components/Topbar.js \
+            public/js/components/ui.js \
+            public/js/core/filters.js \
+            public/js/core/motion.js \
+            src/llm/anthropic.js
+          git status --short
+
+      - name: Commit the removal
+        run: |
+          if git diff --cached --quiet; then
+            echo "Nothing to remove. The repo is already clean."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Remove files left over from the old dashboard version"
+            git push
+          fi
